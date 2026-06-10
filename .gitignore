@@ -1,0 +1,16 @@
+# Secrets — never commit.
+.env
+jira.container.env
+
+# Run output.
+backups/
+*.zip
+*.part
+debug_*.png
+.backup_state.json
+last-run.log
+
+__pycache__/
+*.pyc
+.mypy_cache/
+.ruff_cache/

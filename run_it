@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+#
+# Combined Jira backup runner (cron / nagios entry point).
+#
+# Runs both stages and prints ONE Nagios-style status line to STDOUT, exiting
+# with the matching code (0 OK / 1 WARNING / 2 CRITICAL / 3 UNKNOWN) so the
+# surrounding nagios wrapper can forward a single passive result to Icinga.
+# Diagnostic output from the Python stages goes to STDERR (visible in cron mail
+# / the log) and is not part of the passive-result text.
+#
+# Secrets and configuration live in .env (NOT committed) — see .env.example.
+# The Python stages load .env themselves (a literal parser that won't mangle
+# values), so this wrapper does NOT source it. To use a non-default interpreter,
+# export JIRA_PYTHON (or set JIRA_PYTHON= in .env; only that one key is read here,
+# without letting the shell expand or execute the file).
+set -uo pipefail
+cd "$(dirname "$0")"
+
+PY="${JIRA_PYTHON:-}"
+if [ -z "$PY" ] && [ -f ./.env ]; then
+	# Read ONLY JIRA_PYTHON, stripping one layer of surrounding quotes. No shell
+	# evaluation of the file, so secrets cannot be word-split or executed.
+	PY=$(sed -n 's/^[[:space:]]*JIRA_PYTHON=//p' ./.env | tail -n1 | sed -e "s/^[\"']//" -e "s/[\"']$//")
+fi
+PY="${PY:-python3}"
+
+# --- Stage 1: create the backup -------------------------------------------- #
+# Capture stdout, then reduce to the LAST line: the one-line status summary
+# (guards against any library writing stray lines to stdout before it).
+backup_out=$($PY jira_backup.py)
+backup_rc=$?
+backup_out=$(printf '%s\n' "$backup_out" | tail -n1)
+backup_detail="${backup_out#*: }" # strip the leading "OK:/WARNING:/..." prefix
+
+# A hard failure to create means there is nothing to download.
+if [ "$backup_rc" -eq 2 ] || { [ "$backup_rc" -ne 0 ] && [ "$backup_rc" -ne 1 ]; }; then
+	echo "CRITICAL: backup create: ${backup_detail:-failed}"
+	exit 2
+fi
+
+# --- Stage 2: wait for + download the backup ------------------------------- #
+download_out=$($PY jira_download.py)
+download_rc=$?
+download_out=$(printf '%s\n' "$download_out" | tail -n1)
+download_detail="${download_out#*: }"
+
+msg="create: ${backup_detail:-done}; download: ${download_detail:-done}"
+
+if [ "$download_rc" -eq 2 ]; then
+	echo "CRITICAL: $msg"
+	exit 2
+elif [ "$download_rc" -ne 0 ]; then
+	echo "UNKNOWN: $msg"
+	exit 3
+elif [ "$backup_rc" -eq 1 ]; then
+	# e.g. rate-limited: no NEW backup, but an existing one was downloaded.
+	echo "WARNING: $msg"
+	exit 1
+else
+	echo "OK: $msg"
+	exit 0
+fi

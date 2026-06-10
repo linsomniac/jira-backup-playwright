@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#
+#  Build the jira-backup container image. Pass a Playwright version to override
+#  the pin in the Containerfile (the python package and the base image's bundled
+#  browsers must match, so both are driven by the one ARG):
+#      ./build_image            # uses the Containerfile default
+#      ./build_image 1.55.0     # explicit version
+set -euo pipefail
+cd "$(dirname "$0")"
+
+args=()
+if [ $# -ge 1 ]; then
+	args+=(--build-arg "PLAYWRIGHT_VERSION=$1")
+fi
+
+podman build --tag jira-backup:latest --file Containerfile "${args[@]+"${args[@]}"}" .

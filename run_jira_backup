@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+#
+#  Host-side entry point for the containerised Jira backup (cron-friendly).
+#  Runs the backup tool in a Podman container. The container's single
+#  Nagios-style summary line goes to stdout and its exit code is propagated
+#  (0 OK / 1 WARNING / 2 CRITICAL / 3 UNKNOWN), so any monitoring wrapper can
+#  forward a single passive result. Diagnostics (container stderr) are left to
+#  the caller's redirect.
+#
+#  Everything is overridable via the environment:
+#    JIRA_IMAGE        container image     (default localhost/jira-backup:latest)
+#    JIRA_ENV_FILE     secrets env-file    (default <this dir>/jira.container.env)
+#    JIRA_BACKUPS_DIR  host backups dir    (default <this dir>/backups)
+#    JIRA_CHOWN        user[:group] to chown the backups dir to after the run
+#                      (default: none; useful for rootful podman, where files
+#                      written in the container land owned by root on the host)
+set -uo pipefail
+cd "$(dirname "$0")"
+
+IMAGE="${JIRA_IMAGE:-localhost/jira-backup:latest}"
+ENV_FILE="${JIRA_ENV_FILE:-$PWD/jira.container.env}"
+BACKUPS_DIR="${JIRA_BACKUPS_DIR:-$PWD/backups}"
+
+if [ ! -f "$ENV_FILE" ]; then
+	echo "CRITICAL: env-file not found: $ENV_FILE (copy jira.container.env.example and fill it in)"
+	exit 2
+fi
+mkdir -p "$BACKUPS_DIR"
+
+#  :Z relabels the volume on SELinux hosts; it is harmless elsewhere.
+podman run --rm \
+	--pull=never \
+	--env-file "$ENV_FILE" \
+	--volume "$BACKUPS_DIR":/backups:Z \
+	--shm-size=1g \
+	"$IMAGE" \
+	/app/run_it
+rc=$?
+
+if [ -n "${JIRA_CHOWN:-}" ]; then
+	chown -R "$JIRA_CHOWN" "$BACKUPS_DIR" 2>/dev/null || true
+fi
+
+exit "$rc"

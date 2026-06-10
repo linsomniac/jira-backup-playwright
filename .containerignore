@@ -1,0 +1,17 @@
+# Keep secrets and non-app files out of the build context. The Containerfile
+# COPYs only the program files explicitly; this is belt-and-suspenders.
+__pycache__
+*.pyc
+.containerignore
+Containerfile
+run_jira_backup
+build_image
+README.md
+.git
+.gitignore
+.env
+*.env
+*.example
+backups
+*.part
+*.zip
